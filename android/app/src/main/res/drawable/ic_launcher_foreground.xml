@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Emerald coin/shield geometric mark -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M30,36 C30,30.48 34.48,26 40,26 L68,26 C73.52,26 78,30.48 78,36 L78,72 C78,77.52 73.52,82 68,82 L40,82 C34.48,82 30,77.52 30,72 Z" />
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M42,38 L52,38 L52,66 L70,66 L70,74 L42,74 Z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M39,34 L48,34 L48,62 L66,62 L66,70 L39,70 Z" />
+    <path
+        android:fillColor="#F43F5E"
+        android:pathData="M65,39 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+</vector>

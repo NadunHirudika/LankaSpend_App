@@ -1,0 +1,2 @@
+-keep class com.lankaspend.app.** { *; }
+-keep class androidx.biometric.** { *; }
