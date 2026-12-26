@@ -14,7 +14,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String _dbName = 'lankaspend.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
 
   Database? _database;
 
@@ -32,10 +32,29 @@ class DatabaseHelper {
       fullPath,
       version: _dbVersion,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
     );
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      try {
+        await db.execute('ALTER TABLE accounts ADD COLUMN sms_sender_tag TEXT');
+      } catch (_) {
+        // Column may already exist if restored from a v2 backup.
+      }
+      final unassigned = DefaultData.starterAccounts.firstWhere(
+        (a) => a.id == DefaultData.unassignedAccountId,
+      );
+      await db.insert(
+        'accounts',
+        unassigned.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -47,6 +66,7 @@ class DatabaseHelper {
         initial_balance REAL NOT NULL DEFAULT 0,
         last_four TEXT,
         bank_key TEXT,
+        sms_sender_tag TEXT,
         color_value INTEGER NOT NULL,
         icon_key TEXT NOT NULL,
         is_default INTEGER NOT NULL DEFAULT 0
@@ -134,32 +154,21 @@ class DatabaseHelper {
     await _seedDefaults(db);
   }
 
+  /// Clean start: seeds only categories, starter accounts (Cash + Other), and default SMS rules.
+  /// Zero demo transactions, budgets, or savings goals are inserted automatically.
   Future<void> _seedDefaults(Database db) async {
     final batch = db.batch();
-    final now = DateTime.now();
 
     for (final cat in DefaultData.categories) {
       batch.insert('categories', cat.toMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore);
     }
-    for (final acc in DefaultData.accounts) {
+    for (final acc in DefaultData.starterAccounts) {
       batch.insert('accounts', acc.toMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore);
     }
     for (final rule in DefaultData.defaultRules) {
       batch.insert('sms_rules', rule.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
-    for (final bud in DefaultData.seedBudgets(now)) {
-      batch.insert('budgets', bud.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
-    for (final goal in DefaultData.seedGoals(now)) {
-      batch.insert('savings_goals', goal.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
-    for (final tx in DefaultData.seedTransactions(now)) {
-      batch.insert('transactions', tx.toMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore);
     }
 
@@ -180,6 +189,23 @@ class DatabaseHelper {
       account.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  Future<void> deleteAccount(String id) async {
+    if (id == DefaultData.cashAccountId ||
+        id == DefaultData.unassignedAccountId) {
+      return;
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.update(
+        'transactions',
+        {'account_id': DefaultData.unassignedAccountId},
+        where: 'account_id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete('accounts', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   // ---- Categories ----
@@ -264,6 +290,25 @@ class DatabaseHelper {
     );
   }
 
+  /// Fetches recent transactions in a sliding time window to detect semantic duplicates
+  /// (e.g., Truecaller duplicate alerts, dual-SIM resends, or differently worded bank alerts).
+  Future<List<TransactionModel>> getTransactionsNear({
+    required DateTime center,
+    required Duration window,
+    required TransactionType type,
+    required double amount,
+  }) async {
+    final db = await database;
+    final startMs = center.subtract(window).millisecondsSinceEpoch;
+    final endMs = center.add(window).millisecondsSinceEpoch;
+    final rows = await db.query(
+      'transactions',
+      where: 'type = ? AND ABS(amount - ?) < 0.01 AND date_time BETWEEN ? AND ?',
+      whereArgs: [type.name, amount, startMs, endMs],
+    );
+    return rows.map(TransactionModel.fromMap).toList();
+  }
+
   // ---- Budgets ----
   Future<List<BudgetModel>> getBudgets() async {
     final db = await database;
@@ -338,7 +383,7 @@ class DatabaseHelper {
 
     return {
       'app': 'LankaSpend',
-      'version': 1,
+      'version': _dbVersion,
       'exported_at': DateTime.now().toIso8601String(),
       'accounts': accounts.map((e) => e.toMap()).toList(),
       'categories': categories.map((e) => e.toMap()).toList(),
@@ -385,7 +430,12 @@ class DatabaseHelper {
       await txn.delete('processed_sms_hashes');
       await txn.delete('budgets');
       await txn.delete('savings_goals');
+      await txn.delete('accounts');
       final now = DateTime.now();
+      for (final acc in DefaultData.demoAccounts) {
+        await txn.insert('accounts', acc.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
       for (final bud in DefaultData.seedBudgets(now)) {
         await txn.insert('budgets', bud.toMap());
       }
@@ -394,6 +444,22 @@ class DatabaseHelper {
       }
       for (final tx in DefaultData.seedTransactions(now)) {
         await txn.insert('transactions', tx.toMap());
+      }
+    });
+  }
+
+  /// Clears all transactions, budgets, goals, and resets accounts to clean starter accounts.
+  Future<void> clearAllData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('transactions');
+      await txn.delete('processed_sms_hashes');
+      await txn.delete('budgets');
+      await txn.delete('savings_goals');
+      await txn.delete('accounts');
+      for (final acc in DefaultData.starterAccounts) {
+        await txn.insert('accounts', acc.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace);
       }
     });
   }
