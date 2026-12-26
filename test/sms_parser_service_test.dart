@@ -250,5 +250,80 @@ void main() {
 
       expect(r1.smsHash, equals(r2.smsHash));
     });
+
+    test('blocks duplicate alert forwarded by Truecaller or resent with different wording', () {
+      final t1 = DateTime(2026, 12, 26, 12, 10, 0);
+      final t2 = DateTime(2026, 12, 26, 12, 13, 30);
+
+      final existing = TransactionModel(
+        id: 'tx_existing',
+        type: TransactionType.expense,
+        amount: 4850.00,
+        merchant: 'Keells Super Rajagiriya',
+        categoryId: 'cat_groceries',
+        accountId: 'acc_other',
+        dateTime: t1,
+        source: TransactionSource.sms,
+        bankName: 'Commercial Bank',
+        cardLastFour: '4821',
+      );
+
+      final truecallerDup = parser.parse(
+        sender: 'Truecaller',
+        body: 'Debit Alert: LKR 4,850.00 spent on card 4821.',
+        timestamp: t2,
+      );
+
+      expect(truecallerDup.isTransaction, isTrue);
+      expect(
+        SmsParserService.isSemanticDuplicate(
+          incoming: truecallerDup,
+          existing: existing,
+        ),
+        isTrue,
+      );
+    });
+
+    test('allows legitimate distinct same-amount transactions at different merchants', () {
+      final t1 = DateTime(2026, 12, 26, 12, 10, 0);
+      final t2 = DateTime(2026, 12, 26, 12, 14, 0);
+
+      final existing = TransactionModel(
+        id: 'tx_1',
+        type: TransactionType.expense,
+        amount: 1500.00,
+        merchant: 'PickMe Ride',
+        categoryId: 'cat_transport',
+        accountId: 'acc_frimi',
+        dateTime: t1,
+        source: TransactionSource.sms,
+        bankName: 'FriMi',
+      );
+
+      final secondPurchase = parser.parse(
+        sender: 'COMBANK',
+        body: 'POS purchase of LKR 1,500.00 at BARISTA COFFEE on card *4821.',
+        timestamp: t2,
+      );
+
+      expect(secondPurchase.isTransaction, isTrue);
+      expect(
+        SmsParserService.isSemanticDuplicate(
+          incoming: secondPurchase,
+          existing: existing,
+        ),
+        isFalse,
+      );
+    });
+
+    test('ignores Truecaller caller-ID / spam alert SMS noise', () {
+      final result = parser.parse(
+        sender: 'Truecaller',
+        body: 'Truecaller identified +94771234567 as Spam alert.',
+      );
+
+      expect(result.isTransaction, isFalse);
+      expect(result.reason.toLowerCase(), contains('truecaller'));
+    });
   });
 }
