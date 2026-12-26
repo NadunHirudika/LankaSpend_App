@@ -11,6 +11,7 @@ import '../../models/transaction_model.dart';
 import '../../providers/app_state_provider.dart';
 import '../../providers/finance_provider.dart';
 import '../../widgets/category_icon.dart';
+import '../accounts/account_editor_sheet.dart';
 
 /// Quick manual entry bottom sheet with built-in calculator keypad and receipt attachment.
 class QuickEntrySheet extends StatefulWidget {
@@ -37,7 +38,10 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   final _picker = ImagePicker();
   final _uuid = const Uuid();
 
+  static const String _addAccountSentinel = '__add_account__';
+
   late TransactionType _type;
+  int _ddVersion = 0;
   late String _categoryId;
   late String _accountId;
   late DateTime _dateTime;
@@ -429,6 +433,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
               children: [
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('acc_dd_${_ddVersion}_$_accountId'),
                     initialValue: finance.accounts.any((a) => a.id == _accountId)
                         ? _accountId
                         : (finance.accounts.isNotEmpty
@@ -440,16 +445,48 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                       contentPadding:
                           EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     ),
-                    items: finance.accounts
-                        .map(
-                          (a) => DropdownMenuItem(
-                            value: a.id,
-                            child: Text(a.name, overflow: TextOverflow.ellipsis),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (val) {
-                      if (val != null) setState(() => _accountId = val);
+                    items: [
+                      ...finance.accounts.map(
+                        (a) => DropdownMenuItem(
+                          value: a.id,
+                          child: Text(a.name, overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                      const DropdownMenuItem(
+                        value: _addAccountSentinel,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.add_circle_outline_rounded,
+                              size: 18,
+                              color: AppColors.indigo,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'Add Account',
+                              style: TextStyle(
+                                color: AppColors.indigo,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) async {
+                      if (val == null) return;
+                      if (val == _addAccountSentinel) {
+                        final created = await AccountEditorSheet.show(context);
+                        if (!mounted) return;
+                        setState(() {
+                          _ddVersion++;
+                          if (created != null) {
+                            _accountId = created.id;
+                          }
+                        });
+                        return;
+                      }
+                      setState(() => _accountId = val);
                     },
                   ),
                 ),
