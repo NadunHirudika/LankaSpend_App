@@ -297,14 +297,15 @@ class DatabaseHelper {
     required Duration window,
     required TransactionType type,
     required double amount,
+    double amountTolerance = 0.01,
   }) async {
     final db = await database;
     final startMs = center.subtract(window).millisecondsSinceEpoch;
     final endMs = center.add(window).millisecondsSinceEpoch;
     final rows = await db.query(
       'transactions',
-      where: 'type = ? AND ABS(amount - ?) < 0.01 AND date_time BETWEEN ? AND ?',
-      whereArgs: [type.name, amount, startMs, endMs],
+      where: 'type = ? AND ABS(amount - ?) <= ? AND date_time BETWEEN ? AND ?',
+      whereArgs: [type.name, amount, amountTolerance, startMs, endMs],
     );
     return rows.map(TransactionModel.fromMap).toList();
   }
