@@ -314,6 +314,136 @@ class SmsParserService {
     'md gunasena': 'cat_education',
   };
 
+  static final RegExp _transferConfirmationPattern = RegExp(
+    r'\b(?:fund\s+transfer|transfer|tfr|lpay|ceft|slips|justpay)\b.{0,24}\bsuccess(?:ful(?:ly)?)?\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _transferDebitPattern = RegExp(
+    r'\b(?:lpay|ceft|slips|justpay|fund\s+transfer|lpay\s+tfr|tfr)\b',
+    caseSensitive: false,
+  );
+
+  static bool isTransferConfirmationText(String body) =>
+      _transferConfirmationPattern.hasMatch(body);
+
+  static bool isTransferDebitText(String body) =>
+      _transferDebitPattern.hasMatch(body) &&
+      RegExp(r'\b(?:debited|deducted|dr|withdrawn)\b', caseSensitive: false)
+          .hasMatch(body);
+
+  /// Detects when an interbank transfer sends TWO SMS alerts for the same transaction:
+  /// 1. Account debit SMS including bank/CEFT/LPAY fee (e.g., Rs. 50,025.00 "debited ... LPAY TFR")
+  /// 2. Transfer confirmation receipt with principal amount (e.g., LKR 50,000.00 "Fund transfer Successful.")
+  ///
+  /// Allows a fee difference up to [maxFeeDifference] (default Rs. 150) inside [window] (±5 min).
+  static bool isTransferPairDuplicate({
+    required ParsedSmsResult incoming,
+    required TransactionModel existing,
+    Duration window = const Duration(minutes: 5),
+    double maxFeeDifference = 150.0,
+  }) {
+    if (!incoming.isTransaction ||
+        incoming.type != TransactionType.expense ||
+        existing.type != TransactionType.expense ||
+        incoming.amount == null) {
+      return false;
+    }
+
+    final diffMs = (existing.dateTime.millisecondsSinceEpoch -
+            incoming.dateTime.millisecondsSinceEpoch)
+        .abs();
+    if (diffMs > window.inMilliseconds) return false;
+
+    final amountDiff = (existing.amount - incoming.amount!).abs();
+    if (amountDiff > maxFeeDifference) return false;
+
+    final inBody = incoming.rawBody;
+    final exBody = existing.rawSms ?? existing.merchant;
+
+    final inIsConfirm = isTransferConfirmationText(inBody);
+    final exIsConfirm = isTransferConfirmationText(exBody);
+    final inIsDebit = isTransferDebitText(inBody);
+    final exIsDebit = isTransferDebitText(exBody);
+
+    // Classic pair: one confirmation receipt + one debit alert (either order!)
+    if ((inIsConfirm && exIsDebit) || (exIsConfirm && inIsDebit)) {
+      return true;
+    }
+    // Also catch confirmation paired with a generic "has been debited" SMS
+    final inHasDebit =
+        RegExp(r'\bhas\s+been\s+debited\b|\bdebited\s+by\b', caseSensitive: false)
+            .hasMatch(inBody);
+    final exHasDebit =
+        RegExp(r'\bhas\s+been\s+debited\b|\bdebited\s+by\b', caseSensitive: false)
+            .hasMatch(exBody);
+    if ((inIsConfirm && exHasDebit) || (exIsConfirm && inHasDebit)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /// Merges a matched transfer debit SMS + confirmation SMS into a single accurate transaction:
+  /// keeps the higher amount (actual amount deducted including fee) and the clearer recipient name.
+  static TransactionModel mergeTransferPair({
+    required TransactionModel existing,
+    required ParsedSmsResult incoming,
+    String? preferredDebitAccountId,
+  }) {
+    final inIsConfirm = isTransferConfirmationText(incoming.rawBody);
+    final inIsDebit = isTransferDebitText(incoming.rawBody) ||
+        RegExp(r'\bhas\s+been\s+debited\b|\bdebited\s+by\b', caseSensitive: false)
+            .hasMatch(incoming.rawBody);
+    final incomingAmount = incoming.amount ?? existing.amount;
+    final highestAmount =
+        incomingAmount > existing.amount ? incomingAmount : existing.amount;
+    final lowerAmount =
+        incomingAmount < existing.amount ? incomingAmount : existing.amount;
+    final fee = highestAmount - lowerAmount;
+
+    bool isGenericMerchant(String? name) {
+      if (name == null || name.trim().isEmpty) return true;
+      final l = name.toLowerCase();
+      return l.endsWith('transaction') ||
+          l.endsWith('credit') ||
+          l.startsWith('bank ');
+    }
+
+    // Prefer the recipient name from the confirmation SMS when available.
+    String bestMerchant = existing.merchant;
+    if (inIsConfirm && !isGenericMerchant(incoming.merchant)) {
+      bestMerchant = incoming.merchant!;
+    } else if (isGenericMerchant(existing.merchant) &&
+        !isGenericMerchant(incoming.merchant)) {
+      bestMerchant = incoming.merchant!;
+    }
+
+    String? note = existing.note;
+    if (fee >= 0.50) {
+      final feeStr = 'Incl. Rs. ${fee.toStringAsFixed(2)} transfer fee';
+      note = (note == null || note.isEmpty) ? feeStr : (note.contains('transfer fee') ? note : '$note • $feeStr');
+    }
+
+    // Prefer debit SMS's account/bank/card metadata when incoming is the debit SMS.
+    final useIncomingAccount =
+        inIsDebit && preferredDebitAccountId != null && !inIsConfirm;
+
+    return existing.copyWith(
+      amount: highestAmount,
+      merchant: bestMerchant,
+      note: note,
+      accountId: useIncomingAccount ? preferredDebitAccountId : existing.accountId,
+      bankName: useIncomingAccount ? (incoming.bankName ?? existing.bankName) : existing.bankName,
+      cardLastFour: existing.cardLastFour ?? incoming.cardLastFour,
+      rawSms: existing.rawSms == null
+          ? incoming.rawBody
+          : (existing.rawSms!.contains(incoming.rawBody)
+              ? existing.rawSms
+              : '${existing.rawSms}\n---\n${incoming.rawBody}'),
+    );
+  }
+
   /// Checks whether an incoming parsed SMS represents the same real-world transaction
   /// as an already-saved transaction (prevents double-counting from Truecaller alerts,
   /// dual-SIM duplicates, or bank resend SMS with slightly different wording/timestamps).
@@ -666,9 +796,9 @@ class SmsParserService {
     final matches = amountRegex.allMatches(body).toList();
     if (matches.isEmpty) return null;
 
-    // Filter out amounts immediately preceded by balance words (e.g., "Bal: LKR 50,000")
+    // Filter out amounts immediately preceded by balance words (e.g., "Bal: LKR 50,000", "[Av_Bal: Rs. 16384.17]")
     final balancePrefix = RegExp(
-      r'(?:avl\.?\s*bal|available\s+balance|avail\s*bal|balance|bal|current\s*bal|curr\s*bal|limit)[\s:is-]*$',
+      r'(?:avl\.?\s*bal|av[_\s.]*bal|available\s+balance|avail\s*bal|balance|bal|current\s*bal|curr\s*bal|limit)[\s:is-]*$',
       caseSensitive: false,
     );
 
@@ -716,11 +846,11 @@ class SmsParserService {
   ) {
     final patterns = [
       RegExp(
-        r'\bat\s+([A-Za-z0-9&.\-\s/]{2,36}?)(?=\s+(?:on|for|using|via|from|ref|avl|bal|card|a/c|dated?|\.|,|$))',
+        r'\bat\s+([A-Za-z0-9&.\-\s/]{2,48}?)(?=\s+(?:on|for|using|via|from|ref|avl|av_bal|bal|card|a/c|dated?|\.|,|$))',
         caseSensitive: false,
       ),
       RegExp(
-        r'\bto\s+([A-Za-z0-9&.\-\s/]{2,36}?)(?=\s+(?:on|via|from|ref|avl|bal|card|a/c|using|\.|,|$))',
+        r'\bto\s+([A-Za-z0-9&.\-\s/]{2,52}?)(?=\s+(?:on|via|from|ref|avl|av_bal|bal|card|a/c|using|\.|,|$))',
         caseSensitive: false,
       ),
       RegExp(
@@ -815,11 +945,16 @@ class SmsParserService {
   }
 
   DateTime _extractDateTime(String body, DateTime fallback) {
-    // Matches dd/mm/yyyy or dd-mm-yy or yyyy-mm-dd
-    final dmy = RegExp(r'\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b').firstMatch(body);
-    final timeMatch =
-        RegExp(r'\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?\b', caseSensitive: false)
-            .firstMatch(body);
+    // Matches yyyy-mm-dd (e.g. 2026-12-17) OR dd/mm/yyyy / dd-mm-yy (e.g. 17/12/2026)
+    final ymd =
+        RegExp(r'\b(\d{4})[/-](\d{1,2})[/-](\d{1,2})\b').firstMatch(body);
+    final dmy =
+        RegExp(r'\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b').firstMatch(body);
+    // Matches 21:26, @21:26, 21:26:54, 09:45 AM
+    final timeMatch = RegExp(
+      r'@?(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?\b',
+      caseSensitive: false,
+    ).firstMatch(body);
 
     int hour = fallback.hour;
     int minute = fallback.minute;
@@ -832,6 +967,25 @@ class SmsParserService {
       if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
         hour = h;
         minute = m;
+      }
+    }
+
+    if (ymd != null) {
+      final year = int.tryParse(ymd.group(1)!);
+      final month = int.tryParse(ymd.group(2)!);
+      final day = int.tryParse(ymd.group(3)!);
+      if (year != null &&
+          month != null &&
+          day != null &&
+          month >= 1 &&
+          month <= 12 &&
+          day >= 1 &&
+          day <= 31) {
+        try {
+          return DateTime(year, month, day, hour, minute);
+        } catch (_) {
+          return fallback;
+        }
       }
     }
 
