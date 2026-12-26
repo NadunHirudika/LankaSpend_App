@@ -404,10 +404,13 @@ class SmsParserService {
 
     bool isGenericMerchant(String? name) {
       if (name == null || name.trim().isEmpty) return true;
-      final l = name.toLowerCase();
+      final l = name.toLowerCase().trim();
       return l.endsWith('transaction') ||
           l.endsWith('credit') ||
-          l.startsWith('bank ');
+          l == 'bank' ||
+          l == 'bank sms' ||
+          l == 'bank transaction' ||
+          l == 'bank credit';
     }
 
     // Prefer the recipient name from the confirmation SMS when available.
