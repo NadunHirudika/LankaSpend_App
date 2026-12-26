@@ -131,9 +131,138 @@ class DefaultData {
     ),
   ];
 
-  static const List<AccountModel> accounts = [
+  static const String cashAccountId = 'acc_cash';
+  static const String unassignedAccountId = 'acc_other';
+
+  /// Clean starter accounts created on fresh install (zero demo balances).
+  static const List<AccountModel> starterAccounts = [
     AccountModel(
-      id: 'acc_cash',
+      id: cashAccountId,
+      name: 'Cash Wallet',
+      type: AccountType.cash,
+      initialBalance: 0.0,
+      colorValue: 0xFF10B981,
+      iconKey: 'payments',
+      isDefault: true,
+    ),
+    AccountModel(
+      id: unassignedAccountId,
+      name: 'Other / Unassigned',
+      type: AccountType.other,
+      initialBalance: 0.0,
+      colorValue: 0xFF64748B,
+      iconKey: 'account_balance_wallet',
+      isDefault: false,
+    ),
+  ];
+
+  /// Quick-select templates shown in the Add Account bottom sheet.
+  static const List<AccountModel> quickBankTemplates = [
+    AccountModel(
+      id: 'tpl_combank',
+      name: 'ComBank',
+      type: AccountType.bank,
+      bankKey: 'combank',
+      smsSenderTag: 'COMBANK',
+      colorValue: 0xFF2563EB,
+      iconKey: 'account_balance',
+    ),
+    AccountModel(
+      id: 'tpl_sampath',
+      name: 'Sampath Bank',
+      type: AccountType.bank,
+      bankKey: 'sampath',
+      smsSenderTag: 'SAMPATH',
+      colorValue: 0xFFF97316,
+      iconKey: 'account_balance',
+    ),
+    AccountModel(
+      id: 'tpl_boc',
+      name: 'BOC',
+      type: AccountType.bank,
+      bankKey: 'boc',
+      smsSenderTag: 'BOC',
+      colorValue: 0xFFEAB308,
+      iconKey: 'account_balance',
+    ),
+    AccountModel(
+      id: 'tpl_peoples',
+      name: "People's Bank",
+      type: AccountType.bank,
+      bankKey: 'peoples',
+      smsSenderTag: 'PEOPLES',
+      colorValue: 0xFFDC2626,
+      iconKey: 'account_balance',
+    ),
+    AccountModel(
+      id: 'tpl_hnb',
+      name: 'HNB',
+      type: AccountType.bank,
+      bankKey: 'hnb',
+      smsSenderTag: 'HNB',
+      colorValue: 0xFF6366F1,
+      iconKey: 'credit_card',
+    ),
+    AccountModel(
+      id: 'tpl_ntb',
+      name: 'NTB',
+      type: AccountType.bank,
+      bankKey: 'ntb',
+      smsSenderTag: 'NTB',
+      colorValue: 0xFF0EA5E9,
+      iconKey: 'account_balance',
+    ),
+    AccountModel(
+      id: 'tpl_seylan',
+      name: 'Seylan Bank',
+      type: AccountType.bank,
+      bankKey: 'seylan',
+      smsSenderTag: 'SEYLAN',
+      colorValue: 0xFFEF4444,
+      iconKey: 'account_balance',
+    ),
+    AccountModel(
+      id: 'tpl_dfcc',
+      name: 'DFCC Bank',
+      type: AccountType.bank,
+      bankKey: 'dfcc',
+      smsSenderTag: 'DFCC',
+      colorValue: 0xFF7C3AED,
+      iconKey: 'account_balance',
+    ),
+    AccountModel(
+      id: 'tpl_frimi',
+      name: 'FriMi Wallet',
+      type: AccountType.wallet,
+      bankKey: 'frimi',
+      smsSenderTag: 'FRIMI',
+      colorValue: 0xFFEC4899,
+      iconKey: 'account_balance_wallet',
+    ),
+    AccountModel(
+      id: 'tpl_genie',
+      name: 'Genie Wallet',
+      type: AccountType.wallet,
+      bankKey: 'genie',
+      smsSenderTag: 'GENIE',
+      colorValue: 0xFF8B5CF6,
+      iconKey: 'account_balance_wallet',
+    ),
+    AccountModel(
+      id: 'tpl_ndb',
+      name: 'NDB Bank',
+      type: AccountType.bank,
+      bankKey: 'ndb',
+      smsSenderTag: 'NDB',
+      colorValue: 0xFF14B8A6,
+      iconKey: 'account_balance',
+    ),
+  ];
+
+  /// Optional demo accounts loaded only when user taps "Try with Demo Data".
+  static const List<AccountModel> demoAccounts = [
+    AccountModel(
+      id: cashAccountId,
       name: 'Cash Wallet',
       type: AccountType.cash,
       initialBalance: 18500.00,
@@ -148,6 +277,7 @@ class DefaultData {
       initialBalance: 185400.00,
       lastFour: '4821',
       bankKey: 'combank',
+      smsSenderTag: 'COMBANK',
       colorValue: 0xFF2563EB,
       iconKey: 'account_balance',
     ),
@@ -158,6 +288,7 @@ class DefaultData {
       initialBalance: 94250.00,
       lastFour: '7719',
       bankKey: 'sampath',
+      smsSenderTag: 'SAMPATH',
       colorValue: 0xFFF97316,
       iconKey: 'account_balance',
     ),
@@ -168,6 +299,7 @@ class DefaultData {
       initialBalance: 24800.00,
       lastFour: '3302',
       bankKey: 'frimi',
+      smsSenderTag: 'FRIMI',
       colorValue: 0xFFEC4899,
       iconKey: 'account_balance_wallet',
     ),
@@ -178,8 +310,17 @@ class DefaultData {
       initialBalance: 42000.00,
       lastFour: '9045',
       bankKey: 'hnb',
+      smsSenderTag: 'HNB',
       colorValue: 0xFF6366F1,
       iconKey: 'credit_card',
+    ),
+    AccountModel(
+      id: unassignedAccountId,
+      name: 'Other / Unassigned',
+      type: AccountType.other,
+      initialBalance: 0.0,
+      colorValue: 0xFF64748B,
+      iconKey: 'account_balance_wallet',
     ),
   ];
 
