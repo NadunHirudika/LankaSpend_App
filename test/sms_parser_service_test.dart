@@ -153,6 +153,50 @@ void main() {
       expect(result.dateTime.hour, 9);
       expect(result.dateTime.minute, 45);
     });
+
+    test('parses amounts correctly with or without commas', () {
+      final noCommaDecimal = parser.parse(
+        sender: 'COMBANK',
+        body: 'POS purchase of Rs. 1012.50 at KEELLS on card *4821.',
+      );
+      expect(noCommaDecimal.isTransaction, isTrue);
+      expect(noCommaDecimal.amount, 1012.50);
+
+      final withComma = parser.parse(
+        sender: 'COMBANK',
+        body: 'POS purchase of Rs1,012.50 at KEELLS on card *4821.',
+      );
+      expect(withComma.isTransaction, isTrue);
+      expect(withComma.amount, 1012.50);
+
+      final noCommaInt = parser.parse(
+        sender: 'SAMPATH',
+        body: 'Debited LKR 12500 from A/C ending 7719 at DARAZ.',
+      );
+      expect(noCommaInt.isTransaction, isTrue);
+      expect(noCommaInt.amount, 12500.00);
+
+      final noSpaceColon = parser.parse(
+        sender: 'HNB',
+        body: 'Payment LKR: 4850.75 at BARISTA on card *9045.',
+      );
+      expect(noSpaceColon.isTransaction, isTrue);
+      expect(noSpaceColon.amount, 4850.75);
+
+      final noSpaceDot = parser.parse(
+        sender: 'BOC',
+        body: 'BOC Alert: Rs.1012.50 paid to DIALOG.',
+      );
+      expect(noSpaceDot.isTransaction, isTrue);
+      expect(noSpaceDot.amount, 1012.50);
+
+      final southAsianComma = parser.parse(
+        sender: 'SAMPATH',
+        body: 'Your A/C 7719 credited with LKR 1,25,000.50 salary.',
+      );
+      expect(southAsianComma.isTransaction, isTrue);
+      expect(southAsianComma.amount, 125000.50);
+    });
   });
 
   group('Strict Junk Filter', () {
@@ -324,6 +368,90 @@ void main() {
 
       expect(result.isTransaction, isFalse);
       expect(result.reason.toLowerCase(), contains('truecaller'));
+    });
+
+    test('merges LPAY debit SMS and Fund transfer Successful confirmation (incl. Rs. 25 fee)', () {
+      final debitSms = parser.parse(
+        sender: 'PEOPLES',
+        body:
+            'Dear Sir/Madam, Your A/C 341-2002****98 has been debited by Rs. 50025.00 (LPAY TFR @21:26 17/12/2026).[Av_Bal: Rs. 16384.17 at the time of SMS generated]',
+      );
+      final confirmSms = parser.parse(
+        sender: 'PEOPLES',
+        body:
+            'Fund transfer  Successful. LKR 50000.00 to Bank Of Ceylon - BOC Account 0075554434 on 2026-12-17 21:26:54. Call 1961',
+      );
+
+      // Both amounts and timestamps parse cleanly (Av_Bal skipped, yyyy-MM-dd supported)
+      expect(debitSms.isTransaction, isTrue);
+      expect(debitSms.amount, 50025.00);
+      expect(debitSms.dateTime, DateTime(2026, 12, 17, 21, 26));
+
+      expect(confirmSms.isTransaction, isTrue);
+      expect(confirmSms.amount, 50000.00);
+      expect(confirmSms.dateTime, DateTime(2026, 12, 17, 21, 26));
+
+      // Order 1: Scan inbox reads confirmation (newest) FIRST, then debit SMS
+      final existingFromConfirm = TransactionModel(
+        id: 'tx_confirm',
+        type: confirmSms.type!,
+        amount: confirmSms.amount!,
+        merchant: confirmSms.merchant!,
+        categoryId: confirmSms.categoryId!,
+        accountId: 'acc_other',
+        dateTime: confirmSms.dateTime,
+        source: TransactionSource.sms,
+        bankName: confirmSms.bankName,
+        rawSms: confirmSms.rawBody,
+      );
+
+      expect(
+        SmsParserService.isTransferPairDuplicate(
+          incoming: debitSms,
+          existing: existingFromConfirm,
+        ),
+        isTrue,
+      );
+
+      final merged1 = SmsParserService.mergeTransferPair(
+        existing: existingFromConfirm,
+        incoming: debitSms,
+        preferredDebitAccountId: 'acc_peoples',
+      );
+      expect(merged1.amount, 50025.00);
+      expect(merged1.accountId, 'acc_peoples');
+      expect(merged1.merchant, contains('Bank Of Ceylon'));
+      expect(merged1.note, contains('Rs. 25.00'));
+
+      // Order 2: Live SMS receives debit FIRST, then confirmation
+      final existingFromDebit = TransactionModel(
+        id: 'tx_debit',
+        type: debitSms.type!,
+        amount: debitSms.amount!,
+        merchant: debitSms.merchant!,
+        categoryId: debitSms.categoryId!,
+        accountId: 'acc_peoples',
+        dateTime: debitSms.dateTime,
+        source: TransactionSource.sms,
+        bankName: debitSms.bankName,
+        rawSms: debitSms.rawBody,
+      );
+
+      expect(
+        SmsParserService.isTransferPairDuplicate(
+          incoming: confirmSms,
+          existing: existingFromDebit,
+        ),
+        isTrue,
+      );
+
+      final merged2 = SmsParserService.mergeTransferPair(
+        existing: existingFromDebit,
+        incoming: confirmSms,
+      );
+      expect(merged2.amount, 50025.00);
+      expect(merged2.merchant, contains('Bank Of Ceylon'));
+      expect(merged2.note, contains('Rs. 25.00'));
     });
   });
 }
