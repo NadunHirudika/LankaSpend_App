@@ -442,7 +442,7 @@ class FinanceProvider extends ChangeNotifier {
           ignored++;
           continue;
         }
-        final isDup = await _isDuplicateSms(parsed);
+        final isDup = await _deduplicateOrMergeSms(parsed);
         if (isDup) {
           await _db.markSmsHashProcessed(parsed.smsHash);
           duplicates++;
@@ -484,7 +484,7 @@ class FinanceProvider extends ChangeNotifier {
     );
     if (!parsed.isTransaction) return false;
 
-    final isDup = await _isDuplicateSms(parsed);
+    final isDup = await _deduplicateOrMergeSms(parsed);
     if (isDup) {
       await _db.markSmsHashProcessed(parsed.smsHash);
       return false;
@@ -526,20 +526,24 @@ class FinanceProvider extends ChangeNotifier {
     );
   }
 
-  /// 3-Layer SMS duplicate check:
+  /// 4-Layer SMS duplicate check:
   /// 1. Exact SHA-256 hash match
-  /// 2. Semantic match inside a ±10 minute sliding window (blocks Truecaller/dual-SIM/resend duplicates)
-  Future<bool> _isDuplicateSms(ParsedSmsResult parsed) async {
+  /// 2. Semantic match inside ±10 min (Truecaller / dual-SIM / resend duplicates)
+  /// 3. Interbank transfer pair merge inside ±5 min & ≤ Rs. 150 fee difference
+  ///    (merges e.g. Rs. 50,025 LPAY TFR debit + Rs. 50,000 Fund transfer Successful confirmation
+  ///    into ONE transaction keeping the actual deducted amount and recipient name!)
+  Future<bool> _deduplicateOrMergeSms(ParsedSmsResult parsed) async {
     if (await _db.hasSmsHash(parsed.smsHash)) return true;
     if (parsed.type == null || parsed.amount == null) return false;
 
-    final nearby = await _db.getTransactionsNear(
+    final nearbyExact = await _db.getTransactionsNear(
       center: parsed.dateTime,
       window: const Duration(minutes: 10),
       type: parsed.type!,
       amount: parsed.amount!,
+      amountTolerance: 0.01,
     );
-    for (final existing in nearby) {
+    for (final existing in nearbyExact) {
       if (SmsParserService.isSemanticDuplicate(
         incoming: parsed,
         existing: existing,
@@ -547,6 +551,38 @@ class FinanceProvider extends ChangeNotifier {
         return true;
       }
     }
+
+    // Interbank transfer pair check (debit incl. fee + confirmation receipt)
+    if (parsed.type == TransactionType.expense) {
+      final nearbyTransfer = await _db.getTransactionsNear(
+        center: parsed.dateTime,
+        window: const Duration(minutes: 5),
+        type: TransactionType.expense,
+        amount: parsed.amount!,
+        amountTolerance: 150.0,
+      );
+      for (final existing in nearbyTransfer) {
+        if (SmsParserService.isTransferPairDuplicate(
+          incoming: parsed,
+          existing: existing,
+        )) {
+          final merged = SmsParserService.mergeTransferPair(
+            existing: existing,
+            incoming: parsed,
+            preferredDebitAccountId: _matchAccount(parsed).id,
+          );
+          await _db.updateTransaction(merged);
+          final idx = _transactions.indexWhere((t) => t.id == existing.id);
+          if (idx != -1) {
+            _transactions[idx] = merged;
+          }
+          notifyListeners();
+          _scheduleAutoBackup();
+          return true;
+        }
+      }
+    }
+
     return false;
   }
 
