@@ -45,6 +45,9 @@ class Formatters {
 
   static String shortTime(DateTime date) => DateFormat('h:mm a').format(date);
 
+  static String fullDateTime(DateTime date) =>
+      DateFormat('d MMM yyyy, h:mm a').format(date);
+
   static String monthYear(DateTime date) => DateFormat('MMMM yyyy').format(date);
 
   static String shortDate(DateTime date) => DateFormat('d MMM').format(date);
