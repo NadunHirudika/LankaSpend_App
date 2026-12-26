@@ -4,8 +4,10 @@ import 'package:provider/provider.dart';
 import '../../core/services/backup_service.dart';
 import '../../core/services/biometric_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/formatters.dart';
 import '../../providers/app_state_provider.dart';
 import '../../providers/finance_provider.dart';
+import '../accounts/account_editor_sheet.dart';
 import 'sms_rules_screen.dart';
 import 'sms_tester_screen.dart';
 
@@ -207,6 +209,92 @@ class SettingsScreen extends StatelessWidget {
           Card(
             child: Column(
               children: [
+                SwitchListTile(
+                  secondary: const Icon(
+                    Icons.cloud_done_outlined,
+                    color: AppColors.emerald,
+                  ),
+                  title: const Text('Auto-Backup (Local)'),
+                  subtitle: Text(
+                    appState.lastBackupAt != null
+                        ? 'Last backup: ${Formatters.fullDateTime(appState.lastBackupAt!)} (${appState.lastBackupKind}, ${appState.lastBackupCount} tx)'
+                        : 'Never backed up yet',
+                  ),
+                  value: appState.autoBackupEnabled,
+                  onChanged: (val) async {
+                    finance.autoBackupEnabled = val;
+                    await appState.setAutoBackupEnabled(val);
+                    if (val) {
+                      await finance.runAutoBackupNow();
+                    }
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.backup_rounded,
+                      color: AppColors.indigo),
+                  title: const Text('Backup Now (Auto Snapshot)'),
+                  subtitle: const Text('Save latest local snapshot immediately'),
+                  onTap: () async {
+                    final meta = await finance.runAutoBackupNow();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          meta != null
+                              ? 'Backed up ${meta.transactionCount} transactions at ${Formatters.fullDateTime(meta.timestamp)}.'
+                              : 'Auto-backup failed.',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.restore_rounded,
+                      color: AppColors.amber),
+                  title: const Text('Restore Latest Auto-Backup'),
+                  subtitle: const Text('Recover data from on-device snapshot'),
+                  onTap: () async {
+                    try {
+                      final count =
+                          await BackupService.instance.restoreLatestAutoBackup();
+                      if (!context.mounted) return;
+                      if (count == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('No auto-backup snapshot found yet.'),
+                          ),
+                        );
+                        return;
+                      }
+                      await finance.refreshAll();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Restored $count transactions.'),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Restore failed: $e')),
+                      );
+                    }
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.account_balance_rounded,
+                      color: AppColors.sky),
+                  title: const Text('Add Bank / Card / Wallet'),
+                  subtitle: Text(
+                    '${finance.accounts.length} accounts configured',
+                  ),
+                  trailing: const Icon(Icons.add_rounded),
+                  onTap: () => AccountEditorSheet.show(context),
+                ),
+                const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.download_rounded,
                       color: AppColors.emerald),
@@ -214,7 +302,9 @@ class SettingsScreen extends StatelessWidget {
                   subtitle: const Text('Full database backup to share or save'),
                   onTap: () async {
                     try {
-                      await BackupService.instance.exportJsonBackup();
+                      final meta =
+                          await BackupService.instance.exportJsonBackup();
+                      appState.applyBackupMetadata(meta);
                     } catch (e) {
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -272,15 +362,52 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.restart_alt_rounded,
-                      color: AppColors.coral),
-                  title: const Text('Reset Demo Data'),
-                  subtitle: const Text('Reload sample Sri Lankan transactions'),
+                  leading: const Icon(Icons.auto_fix_high_rounded,
+                      color: AppColors.indigo),
+                  title: const Text('Load Demo Data'),
+                  subtitle: const Text('Preview with sample Sri Lankan entries'),
                   onTap: () async {
                     await finance.resetDemoData();
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Demo data restored.')),
+                      const SnackBar(content: Text('Demo data loaded.')),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.delete_sweep_rounded,
+                      color: AppColors.coral),
+                  title: const Text('Clear All Data'),
+                  subtitle: const Text('Return to clean empty start'),
+                  onTap: () async {
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Clear All Data?'),
+                        content: const Text(
+                          'This deletes all transactions, budgets, goals, and custom accounts. Make sure you have a backup first.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.coral,
+                            ),
+                            child: const Text('Clear'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm != true) return;
+                    await finance.clearAllData();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('All data cleared.')),
                     );
                   },
                 ),
