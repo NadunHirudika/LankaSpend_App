@@ -143,6 +143,15 @@ class SmsParserService {
     RegExp(r'device\s+registered', caseSensitive: false),
   ];
 
+  static final List<RegExp> _thirdPartyNoisePatterns = [
+    RegExp(r'truecaller\s+(identified|spam|caller|alert|backup)',
+        caseSensitive: false),
+    RegExp(r'\bspam\s+(alert|warning|detected)\b', caseSensitive: false),
+    RegExp(r'\bmissed\s+call\s+alert\b', caseSensitive: false),
+    RegExp(r'\bcaller\s+id\b', caseSensitive: false),
+    RegExp(r'\bwho\s+called\s+you\b', caseSensitive: false),
+  ];
+
   static final List<RegExp> _promoPatterns = [
     RegExp(r'\b(offer|discount|cashback\s+up\s+to|win\s+a|lucky\s+draw)\b',
         caseSensitive: false),
@@ -305,6 +314,74 @@ class SmsParserService {
     'md gunasena': 'cat_education',
   };
 
+  /// Checks whether an incoming parsed SMS represents the same real-world transaction
+  /// as an already-saved transaction (prevents double-counting from Truecaller alerts,
+  /// dual-SIM duplicates, or bank resend SMS with slightly different wording/timestamps).
+  static bool isSemanticDuplicate({
+    required ParsedSmsResult incoming,
+    required TransactionModel existing,
+    Duration window = const Duration(minutes: 10),
+  }) {
+    if (!incoming.isTransaction || incoming.type == null || incoming.amount == null) {
+      return false;
+    }
+    if (existing.type != incoming.type) return false;
+    if ((existing.amount - incoming.amount!).abs() >= 0.01) return false;
+
+    final diffMs =
+        (existing.dateTime.millisecondsSinceEpoch - incoming.dateTime.millisecondsSinceEpoch)
+            .abs();
+    if (diffMs > window.inMilliseconds) return false;
+
+    // Exact same card/account last 4 digits inside the window
+    if (incoming.cardLastFour != null &&
+        existing.cardLastFour != null &&
+        incoming.cardLastFour == existing.cardLastFour) {
+      return true;
+    }
+
+    // Same bank inside the window with same exact amount
+    if (incoming.bankName != null &&
+        existing.bankName != null &&
+        incoming.bankName!.toLowerCase() == existing.bankName!.toLowerCase()) {
+      return true;
+    }
+
+    // Re-broadcasted via Truecaller / caller-ID wrapper app
+    final senderLower = incoming.sender.toLowerCase();
+    final bodyLower = incoming.rawBody.toLowerCase();
+    if (senderLower.contains('truecaller') || bodyLower.contains('truecaller')) {
+      return true;
+    }
+
+    // Normalized merchant similarity / overlap check
+    String norm(String s) =>
+        s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\s]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    final mIn = norm(incoming.merchant ?? '');
+    final mEx = norm(existing.merchant);
+    final isGenericIn =
+        mIn.isEmpty || mIn.endsWith('transaction') || mIn.endsWith('credit');
+    final isGenericEx =
+        mEx.isEmpty || mEx.endsWith('transaction') || mEx.endsWith('credit');
+
+    if (isGenericIn || isGenericEx) {
+      return true;
+    }
+    if (mIn == mEx || mIn.contains(mEx) || mEx.contains(mIn)) {
+      return true;
+    }
+
+    final wordsIn = mIn.split(' ').where((w) => w.length >= 3).toSet();
+    final wordsEx = mEx.split(' ').where((w) => w.length >= 3).toSet();
+    if (wordsIn.isNotEmpty && wordsEx.isNotEmpty) {
+      final shared = wordsIn.intersection(wordsEx);
+      if (shared.isNotEmpty) return true;
+    }
+
+    return false;
+  }
+
   /// Computes a deterministic deduplication hash based on amount, rounded time window,
   /// and normalized snippet of the SMS body.
   static String computeSmsHash({
@@ -400,6 +477,20 @@ class SmsParserService {
       if (pattern.hasMatch(cleanBody)) {
         return ParsedSmsResult.ignored(
           reason: 'Filtered login or security alert',
+          sender: cleanSender,
+          rawBody: cleanBody,
+          dateTime: receivedAt,
+          smsHash: preliminaryHash,
+          bankName: bank?.displayName,
+        );
+      }
+    }
+
+    // 4b. Third-party caller-ID / spam / Truecaller noise filter
+    for (final pattern in _thirdPartyNoisePatterns) {
+      if (pattern.hasMatch(cleanBody)) {
+        return ParsedSmsResult.ignored(
+          reason: 'Filtered caller-ID / spam / Truecaller notification SMS',
           sender: cleanSender,
           rawBody: cleanBody,
           dateTime: receivedAt,
