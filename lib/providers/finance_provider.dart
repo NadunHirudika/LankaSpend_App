@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/constants/default_data.dart';
 import '../core/database/database_helper.dart';
+import '../core/services/backup_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/sms_bridge_service.dart';
 import '../core/services/sms_parser_service.dart';
@@ -31,6 +33,9 @@ class FinanceProvider extends ChangeNotifier {
   bool _isLoading = true;
   bool _hasSmsPermissions = false;
   bool _isScanningSms = false;
+  bool autoBackupEnabled = true;
+  void Function(BackupMetadata meta)? onBackupCompleted;
+  Timer? _autoBackupTimer;
   StreamSubscription<RawSmsMessage>? _smsSub;
 
   List<AccountModel> get accounts => _accounts;
@@ -195,12 +200,36 @@ class FinanceProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _scheduleAutoBackup() {
+    if (!autoBackupEnabled) return;
+    _autoBackupTimer?.cancel();
+    _autoBackupTimer = Timer(const Duration(seconds: 2), () async {
+      try {
+        final meta = await BackupService.instance.performAutoBackup();
+        onBackupCompleted?.call(meta);
+      } catch (_) {
+        // Non-fatal in background auto-backup.
+      }
+    });
+  }
+
+  Future<BackupMetadata?> runAutoBackupNow() async {
+    try {
+      final meta = await BackupService.instance.performAutoBackup();
+      onBackupCompleted?.call(meta);
+      return meta;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ---- Transactions CRUD ----
   Future<void> addTransaction(TransactionModel tx) async {
     await _db.insertTransaction(tx);
     _transactions = [tx, ..._transactions]
       ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   Future<void> updateTransaction(TransactionModel tx) async {
@@ -211,12 +240,14 @@ class FinanceProvider extends ChangeNotifier {
       _transactions.sort((a, b) => b.dateTime.compareTo(a.dateTime));
     }
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   Future<void> deleteTransaction(String id) async {
     await _db.deleteTransaction(id);
     _transactions.removeWhere((t) => t.id == id);
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   Future<void> approvePendingTransaction(
@@ -240,6 +271,13 @@ class FinanceProvider extends ChangeNotifier {
       _accounts.add(account);
     }
     notifyListeners();
+    _scheduleAutoBackup();
+  }
+
+  Future<void> deleteAccount(String id) async {
+    await _db.deleteAccount(id);
+    await refreshAll();
+    _scheduleAutoBackup();
   }
 
   // ---- Budgets CRUD ----
@@ -252,12 +290,14 @@ class FinanceProvider extends ChangeNotifier {
       _budgets.add(budget);
     }
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   Future<void> deleteBudget(String id) async {
     await _db.deleteBudget(id);
     _budgets.removeWhere((b) => b.id == id);
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   // ---- Savings Goals CRUD ----
@@ -270,6 +310,7 @@ class FinanceProvider extends ChangeNotifier {
       _goals.insert(0, goal);
     }
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   Future<void> contributeToGoal(String goalId, double amount) async {
@@ -286,6 +327,7 @@ class FinanceProvider extends ChangeNotifier {
     await _db.deleteGoal(id);
     _goals.removeWhere((g) => g.id == id);
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   // ---- SMS Rules CRUD ----
@@ -299,12 +341,14 @@ class FinanceProvider extends ChangeNotifier {
       _smsRules.sort((a, b) => a.keyword.compareTo(b.keyword));
     }
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   Future<void> deleteSmsRule(String id) async {
     await _db.deleteSmsRule(id);
     _smsRules.removeWhere((r) => r.id == id);
     notifyListeners();
+    _scheduleAutoBackup();
   }
 
   // ---- SMS Bridge & Auto-Tracking ----
@@ -398,8 +442,9 @@ class FinanceProvider extends ChangeNotifier {
           ignored++;
           continue;
         }
-        final exists = await _db.hasSmsHash(parsed.smsHash);
-        if (exists) {
+        final isDup = await _isDuplicateSms(parsed);
+        if (isDup) {
+          await _db.markSmsHashProcessed(parsed.smsHash);
           duplicates++;
           continue;
         }
@@ -411,6 +456,7 @@ class FinanceProvider extends ChangeNotifier {
 
       if (imported > 0) {
         _transactions.sort((a, b) => b.dateTime.compareTo(a.dateTime));
+        _scheduleAutoBackup();
       }
 
       return SmsScanSummary(
@@ -438,8 +484,11 @@ class FinanceProvider extends ChangeNotifier {
     );
     if (!parsed.isTransaction) return false;
 
-    final exists = await _db.hasSmsHash(parsed.smsHash);
-    if (exists) return false;
+    final isDup = await _isDuplicateSms(parsed);
+    if (isDup) {
+      await _db.markSmsHashProcessed(parsed.smsHash);
+      return false;
+    }
 
     final tx = _buildTransactionFromParsed(parsed, needsReview: true);
     await addTransaction(tx);
@@ -477,13 +526,50 @@ class FinanceProvider extends ChangeNotifier {
     );
   }
 
+  /// 3-Layer SMS duplicate check:
+  /// 1. Exact SHA-256 hash match
+  /// 2. Semantic match inside a ±10 minute sliding window (blocks Truecaller/dual-SIM/resend duplicates)
+  Future<bool> _isDuplicateSms(ParsedSmsResult parsed) async {
+    if (await _db.hasSmsHash(parsed.smsHash)) return true;
+    if (parsed.type == null || parsed.amount == null) return false;
+
+    final nearby = await _db.getTransactionsNear(
+      center: parsed.dateTime,
+      window: const Duration(minutes: 10),
+      type: parsed.type!,
+      amount: parsed.amount!,
+    );
+    for (final existing in nearby) {
+      if (SmsParserService.isSemanticDuplicate(
+        incoming: parsed,
+        existing: existing,
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   AccountModel _matchAccount(ParsedSmsResult parsed) {
+    // 1. Match by card / account last 4 digits
     if (parsed.cardLastFour != null) {
       final byDigits = _accounts.where(
         (a) => a.lastFour != null && a.lastFour == parsed.cardLastFour,
       );
       if (byDigits.isNotEmpty) return byDigits.first;
     }
+
+    // 2. Match by user-configured SMS Sender Tag
+    final senderLower = parsed.sender.toLowerCase();
+    final bankLower = (parsed.bankName ?? '').toLowerCase();
+    final byTag = _accounts.where((a) {
+      final tag = a.smsSenderTag?.trim().toLowerCase();
+      if (tag == null || tag.isEmpty) return false;
+      return senderLower.contains(tag) || bankLower.contains(tag);
+    });
+    if (byTag.isNotEmpty) return byTag.first;
+
+    // 3. Match by bankKey
     if (parsed.bankKey != null) {
       final byBank = _accounts.where(
         (a) =>
@@ -492,18 +578,30 @@ class FinanceProvider extends ChangeNotifier {
       );
       if (byBank.isNotEmpty) return byBank.first;
     }
-    final bankFallback = _accounts.where((a) => a.type == AccountType.bank);
-    if (bankFallback.isNotEmpty) return bankFallback.first;
+
+    // 4. Fallback to "Other / Unassigned" so unlinked bank SMS never pollute Cash Wallet
+    final unassigned = _accounts.where(
+      (a) => a.id == DefaultData.unassignedAccountId || a.type == AccountType.other,
+    );
+    if (unassigned.isNotEmpty) return unassigned.first;
     return _accounts.first;
   }
 
   Future<void> resetDemoData() async {
     await _db.clearSampleTransactionsAndReseed();
     await refreshAll();
+    _scheduleAutoBackup();
+  }
+
+  Future<void> clearAllData() async {
+    await _db.clearAllData();
+    await refreshAll();
+    _scheduleAutoBackup();
   }
 
   @override
   void dispose() {
+    _autoBackupTimer?.cancel();
     _smsSub?.cancel();
     super.dispose();
   }
