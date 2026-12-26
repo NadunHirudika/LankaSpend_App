@@ -6,6 +6,7 @@ import '../../providers/app_state_provider.dart';
 import '../../providers/finance_provider.dart';
 import '../../widgets/empty_state_svg.dart';
 import '../../widgets/transaction_tile.dart';
+import '../accounts/account_editor_sheet.dart';
 import '../transactions/quick_entry_sheet.dart';
 import '../transactions/transaction_detail_sheet.dart';
 import 'widgets/balance_hero_card.dart';
@@ -146,6 +147,9 @@ class HomeScreen extends StatelessWidget {
               balanceLookup: finance.balanceForAccount,
               currencySymbol: appState.currencySymbol,
               onTapAccount: (_) => appState.setNavIndex(1),
+              onLongPressAccount: (acc) =>
+                  AccountEditorSheet.show(context, existing: acc),
+              onAddAccount: () => AccountEditorSheet.show(context),
             ),
             if (pending.isNotEmpty) ...[
               const SizedBox(height: 20),
@@ -184,9 +188,61 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
             if (recent.isEmpty)
-              const EmptyStateSvg(
-                title: 'No transactions yet',
-                subtitle: 'Tap + to add a cash expense or scan your bank SMS.',
+              EmptyStateSvg(
+                svgAsset: EmptyStateSvg.smsShieldSvg,
+                title: 'Start clean with zero clutter',
+                subtitle:
+                    'Scan your Sri Lankan bank SMS inbox to auto-log transactions, or add cash expenses with +.',
+                action: Column(
+                  children: [
+                    FilledButton.icon(
+                      onPressed: finance.isScanningSms
+                          ? null
+                          : () async {
+                              final summary = await finance.scanPastSms(
+                                days: 90,
+                                currencySymbol: appState.currencySymbol,
+                              );
+                              if (!context.mounted) return;
+                              final msg = summary.unsupportedPlatform
+                                  ? 'SMS inbox scan runs on Android phones. Try the SMS Parser Tester in SMS Lab!'
+                                  : summary.permissionMissing
+                                      ? 'SMS permission denied. Grant permission to auto-track bank alerts.'
+                                      : 'Scanned ${summary.totalScanned} SMS • Added ${summary.importedCount} new (${summary.duplicateCount} duplicates skipped).';
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(msg)),
+                              );
+                            },
+                      icon: finance.isScanningSms
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.sms_rounded, size: 18),
+                      label: const Text('Scan SMS Now'),
+                    ),
+                    const SizedBox(height: 6),
+                    TextButton(
+                      onPressed: () async {
+                        await finance.resetDemoData();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Loaded sample Sri Lankan demo data.'),
+                          ),
+                        );
+                      },
+                      child: const Text(
+                        'Try with Demo Data',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
               )
             else
               Padding(
