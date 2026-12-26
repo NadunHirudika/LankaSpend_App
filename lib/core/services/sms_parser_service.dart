@@ -659,7 +659,7 @@ class SmsParserService {
   /// Extracts the primary transaction amount, avoiding "Avl Bal: LKR ..." values.
   double? _extractAmount(String body) {
     final amountRegex = RegExp(
-      r'(?:LKR|Rs\.?|SLR)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)',
+      r'\b(?:LKR\.?|Rs\.?|SLR\.?)[\s:]*([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)',
       caseSensitive: false,
     );
 
