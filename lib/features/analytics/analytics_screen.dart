@@ -9,6 +9,8 @@ import '../../providers/app_state_provider.dart';
 import '../../providers/finance_provider.dart';
 import '../../widgets/category_icon.dart';
 import '../../widgets/empty_state_svg.dart';
+import '../../widgets/transaction_tile.dart';
+import '../transactions/transaction_detail_sheet.dart';
 
 enum _AnalyticsRange { thisMonth, lastMonth, last30Days, allTime, custom }
 
@@ -365,10 +367,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                               ),
                               const SizedBox(height: 12),
                               Wrap(
-                                spacing: 12,
+                                spacing: 8,
                                 runSpacing: 8,
                                 children: [
-                                  for (final entry in sortedCats.take(6))
+                                  for (final entry in sortedCats)
                                     Builder(
                                       builder: (_) {
                                         final cat =
@@ -377,23 +379,62 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                             ? (entry.value / totalExpense * 100)
                                                 .toStringAsFixed(0)
                                             : '0';
-                                        return Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              width: 10,
-                                              height: 10,
-                                              decoration: BoxDecoration(
-                                                color: Color(cat.colorValue),
-                                                shape: BoxShape.circle,
+                                        final catTxs = rangeExpenses
+                                            .where((t) =>
+                                                t.categoryId == entry.key)
+                                            .toList()
+                                          ..sort((a, b) =>
+                                              b.dateTime.compareTo(a.dateTime));
+                                        return Material(
+                                          color: Color(cat.colorValue)
+                                              .withValues(alpha: 0.12),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            onTap: () => _showDrilldownSheet(
+                                              context: context,
+                                              title: cat.name,
+                                              iconKey: cat.iconKey,
+                                              colorValue: cat.colorValue,
+                                              transactions: catTxs,
+                                              rangeLabel: _rangeLabel(range),
+                                              finance: finance,
+                                              appState: appState,
+                                            ),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 9,
+                                                vertical: 5,
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    width: 9,
+                                                    height: 9,
+                                                    decoration: BoxDecoration(
+                                                      color:
+                                                          Color(cat.colorValue),
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                  Text(
+                                                    '${cat.name} ($pct%)',
+                                                    style: theme
+                                                        .textTheme.bodySmall
+                                                        ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
-                                            const SizedBox(width: 5),
-                                            Text(
-                                              '${cat.name} ($pct%)',
-                                              style: theme.textTheme.bodySmall,
-                                            ),
-                                          ],
+                                          ),
                                         );
                                       },
                                     ),
@@ -502,70 +543,120 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                 final ratio = totalExpense > 0
                                     ? (m.value / totalExpense).clamp(0.0, 1.0)
                                     : 0.0;
-                                return Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 7),
-                                  child: Column(
-                                    children: [
-                                      Row(
-                                        children: [
-                                          SizedBox(
-                                            width: 20,
-                                            child: Text(
-                                              '${i + 1}.',
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                fontWeight: FontWeight.w800,
-                                                color: theme
-                                                    .colorScheme.onSurface
-                                                    .withValues(alpha: 0.70),
+                                final mTxs = rangeExpenses
+                                    .where((t) => t.merchant == m.key)
+                                    .toList()
+                                  ..sort((a, b) =>
+                                      b.dateTime.compareTo(a.dateTime));
+                                final firstCat = mTxs.isNotEmpty
+                                    ? finance.categoryById(mTxs.first.categoryId)
+                                    : null;
+                                final badgeIcon =
+                                    firstCat?.iconKey ?? 'shopping_bag';
+                                final badgeColor = firstCat?.colorValue ??
+                                    AppColors.indigo.toARGB32();
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: () => _showDrilldownSheet(
+                                    context: context,
+                                    title: m.key,
+                                    iconKey: badgeIcon,
+                                    colorValue: badgeColor,
+                                    transactions: mTxs,
+                                    rangeLabel: _rangeLabel(range),
+                                    finance: finance,
+                                    appState: appState,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 7,
+                                      horizontal: 4,
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        Row(
+                                          children: [
+                                            SizedBox(
+                                              width: 22,
+                                              child: Text(
+                                                '${i + 1}.',
+                                                style: theme.textTheme.labelSmall
+                                                    ?.copyWith(
+                                                  fontWeight: FontWeight.w800,
+                                                  color: theme
+                                                      .colorScheme.onSurface
+                                                      .withValues(alpha: 0.70),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          CategoryIconBadge(
-                                            iconKey: 'shopping_bag',
-                                            colorValue: AppColors.indigo
-                                                .toARGB32(),
-                                            size: 36,
-                                            iconSize: 18,
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: Text(
-                                              m.key,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                            CategoryIconBadge(
+                                              iconKey: badgeIcon,
+                                              colorValue: badgeColor,
+                                              size: 36,
+                                              iconSize: 18,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    m.key,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                  Text(
+                                                    '${mTxs.length} ${mTxs.length == 1 ? 'transaction' : 'transactions'}',
+                                                    style: theme
+                                                        .textTheme.bodySmall
+                                                        ?.copyWith(
+                                                      fontSize: 11,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            Text(
+                                              Formatters.currency(
+                                                m.value,
+                                                symbol: appState.currencySymbol,
+                                                showDecimals: false,
+                                              ),
                                               style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.coral,
                                               ),
                                             ),
-                                          ),
-                                          Text(
-                                            Formatters.currency(
-                                              m.value,
-                                              symbol: appState.currencySymbol,
-                                              showDecimals: false,
+                                            const SizedBox(width: 2),
+                                            Icon(
+                                              Icons.chevron_right_rounded,
+                                              size: 18,
+                                              color: theme.colorScheme.onSurface
+                                                  .withValues(alpha: 0.55),
                                             ),
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              color: AppColors.coral,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: LinearProgressIndicator(
-                                          value: ratio,
-                                          minHeight: 5,
-                                          backgroundColor: theme
-                                              .colorScheme.onSurface
-                                              .withValues(alpha: 0.08),
-                                          color: AppColors.coral,
+                                          ],
                                         ),
-                                      ),
-                                    ],
+                                        const SizedBox(height: 6),
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          child: LinearProgressIndicator(
+                                            value: ratio,
+                                            minHeight: 5,
+                                            backgroundColor: theme
+                                                .colorScheme.onSurface
+                                                .withValues(alpha: 0.10),
+                                            color: AppColors.coral,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 );
                               },
@@ -577,6 +668,187 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  void _showDrilldownSheet({
+    required BuildContext context,
+    required String title,
+    required String iconKey,
+    required int colorValue,
+    required List<TransactionModel> transactions,
+    required String rangeLabel,
+    required FinanceProvider finance,
+    required AppStateProvider appState,
+  }) {
+    final total = transactions.fold<double>(0, (s, t) => s + t.amount);
+    final grouped = <String, List<TransactionModel>>{};
+    for (final tx in transactions) {
+      final key = Formatters.dayKey(tx.dateTime);
+      grouped.putIfAbsent(key, () => []).add(tx);
+    }
+    final keys = grouped.keys.toList();
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.65,
+          minChildSize: 0.4,
+          maxChildSize: 0.92,
+          builder: (_, scrollController) {
+            return Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                  child: Row(
+                    children: [
+                      CategoryIconBadge(
+                        iconKey: iconKey,
+                        colorValue: colorValue,
+                        size: 46,
+                        iconSize: 22,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              '$rangeLabel • ${transactions.length} ${transactions.length == 1 ? 'transaction' : 'transactions'}',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        Formatters.currency(
+                          total,
+                          symbol: appState.currencySymbol,
+                          showDecimals: appState.showDecimals,
+                        ),
+                        style: const TextStyle(
+                          color: AppColors.coral,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: transactions.isEmpty
+                      ? const Center(child: Text('No transactions found.'))
+                      : ListView.builder(
+                          controller: scrollController,
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                          itemCount: keys.length,
+                          itemBuilder: (_, idx) {
+                            final items = grouped[keys[idx]]!;
+                            final dayTotal = items.fold<double>(
+                              0,
+                              (s, t) => s + t.amount,
+                            );
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                    horizontal: 4,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Text(
+                                        Formatters.dateHeader(
+                                          items.first.dateTime,
+                                        ),
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        '-${Formatters.currency(dayTotal, symbol: appState.currencySymbol, showDecimals: false)}',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.coral,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Card(
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Column(
+                                    children: [
+                                      for (int i = 0; i < items.length; i++) ...[
+                                        TransactionTile(
+                                          transaction: items[i],
+                                          category: finance.categoryById(
+                                            items[i].categoryId,
+                                          ),
+                                          account: finance.accountById(
+                                            items[i].accountId,
+                                          ),
+                                          currencySymbol:
+                                              appState.currencySymbol,
+                                          showDecimals: appState.showDecimals,
+                                          onTap: () {
+                                            Navigator.pop(ctx);
+                                            TransactionDetailSheet.show(
+                                              context,
+                                              items[i],
+                                            );
+                                          },
+                                        ),
+                                        if (i < items.length - 1)
+                                          const Divider(
+                                            height: 1,
+                                            indent: 72,
+                                            endIndent: 14,
+                                          ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+                            );
+                          },
+                        ),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
