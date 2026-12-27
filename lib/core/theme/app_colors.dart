@@ -19,15 +19,15 @@ class AppColors {
   static const Color darkSurfaceElevated = Color(0xFF273449);
   static const Color darkBorder = Color(0xFF334155);
   static const Color darkTextPrimary = Color(0xFFF8FAFC);
-  static const Color darkTextSecondary = Color(0xFF94A3B8);
+  static const Color darkTextSecondary = Color(0xFFCBD5E1);
 
-  // Light Mode
-  static const Color lightBg = Color(0xFFF4F6FB);
+  // Light Mode (Soft Slate-Mist background with crisp high-contrast ink)
+  static const Color lightBg = Color(0xFFE8EDF5);
   static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightSurfaceElevated = Color(0xFFEEF2F7);
-  static const Color lightBorder = Color(0xFFE2E8F0);
+  static const Color lightSurfaceElevated = Color(0xFFF1F5F9);
+  static const Color lightBorder = Color(0xFFCBD5E1);
   static const Color lightTextPrimary = Color(0xFF0F172A);
-  static const Color lightTextSecondary = Color(0xFF64748B);
+  static const Color lightTextSecondary = Color(0xFF475569);
 
   // Hero balance card gradients
   static const LinearGradient heroGradientDark = LinearGradient(
@@ -40,13 +40,14 @@ class AppColors {
     ],
   );
 
+  // Deep rich gradient in light mode so white balance text stays razor-sharp
   static const LinearGradient heroGradientLight = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     colors: [
-      Color(0xFF4F46E5),
-      Color(0xFF6366F1),
-      Color(0xFF059669),
+      Color(0xFF312E81),
+      Color(0xFF4338CA),
+      Color(0xFF047857),
     ],
   );
 }
