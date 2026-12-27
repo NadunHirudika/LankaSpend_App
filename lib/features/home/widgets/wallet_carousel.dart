@@ -126,7 +126,7 @@ class WalletCarousel extends StatelessWidget {
                             '••${acc.lastFour}',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.52),
+                                  .withValues(alpha: 0.70),
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
                             ),
