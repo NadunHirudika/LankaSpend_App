@@ -115,7 +115,7 @@ class TransactionTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurface
-                            .withValues(alpha: 0.58),
+                            .withValues(alpha: 0.72),
                         fontSize: 12,
                       ),
                     ),
