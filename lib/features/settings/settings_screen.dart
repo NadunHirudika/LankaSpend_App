@@ -420,7 +420,7 @@ class SettingsScreen extends StatelessWidget {
               'LankaSpend v1.0.0 • 100% On-Device SQLite\nNo cloud servers • Zero ads • Your SMS never leaves your phone',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.70),
               ),
             ),
           ),
@@ -542,7 +542,7 @@ class _SectionLabel extends StatelessWidget {
           fontSize: 11.5,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.7,
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.52),
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72),
         ),
       ),
     );
