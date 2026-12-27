@@ -250,7 +250,10 @@ class _GoalEditorSheetState extends State<GoalEditorSheet> {
                       color: Color(c),
                       shape: BoxShape.circle,
                       border: selected
-                          ? Border.all(color: Colors.white, width: 3)
+                          ? Border.all(
+                              color: theme.colorScheme.onSurface,
+                              width: 3,
+                            )
                           : null,
                     ),
                   ),

@@ -584,7 +584,7 @@ class _GoalCard extends StatelessWidget {
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontSize: 11,
                             color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.55),
+                                .withValues(alpha: 0.72),
                           ),
                         ),
                       ],
