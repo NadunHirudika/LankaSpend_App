@@ -250,7 +250,7 @@ class _DetailRow extends StatelessWidget {
             child: Text(
               label,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.56),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.72),
               ),
             ),
           ),
